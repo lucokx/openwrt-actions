@@ -90,8 +90,8 @@ jobs:
           chmod +x $DIY_P2_SH
           cd openwrt
           $GITHUB_WORKSPACE/$DIY_P2_SH
-          [ -e files ] && mv files openwrt/files || true
-          [ -e $CONFIG_FILE ] && cp $CONFIG_FILE openwrt/.config || { echo "ERROR: $CONFIG_FILE not found"; exit 1; }
+          [ -e $GITHUB_WORKSPACE/files ] && mv $GITHUB_WORKSPACE/files openwrt/files || true
+          [ -e $GITHUB_WORKSPACE/$CONFIG_FILE ] && cp $GITHUB_WORKSPACE/$CONFIG_FILE openwrt/.config || { echo "ERROR: $CONFIG_FILE not found"; exit 1; }
 
       - name: Download package sources
         id: package
