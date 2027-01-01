@@ -97,6 +97,8 @@ jobs:
           make -j$(nproc) || make -j1 V=s
           echo "status=success" >> $GITHUB_OUTPUT
           echo "COMPILE_END_TIME=$(date +%s)" >> $GITHUB_ENV
+          DURATION=$(( $(date +%s) - COMPILE_START_TIME ))
+          echo "BUILD_DURATION=$((DURATION/3600))小时$((DURATION%3600/60))分$((DURATION%60))秒" >> $GITHUB_ENV
 
       - name: Check space usage
         if: always()
@@ -144,7 +146,7 @@ jobs:
           body: |
             源码: ${{ env.REPO_URL }}
             分支: ${{ env.REPO_BRANCH }}
-            编译耗时: ${{ env.COMPILE_END_TIME - env.COMPILE_START_TIME }} 秒
+            编译耗时: ${{ env.BUILD_DURATION }}
 
       - name: Delete old workflow runs
         uses: Mattraks/delete-workflow-runs@main
