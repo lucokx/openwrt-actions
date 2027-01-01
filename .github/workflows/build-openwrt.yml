@@ -49,7 +49,9 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+        with:
+          ref: main    # 本仓库为 SHA-256 对象格式,必须按分支 ref 拉取,裸 SHA 会 "couldn't find remote ref"
 
       - name: Initialization environment
         env:
@@ -116,7 +118,7 @@ jobs:
         run: df -hT
 
       - name: Upload bin directory
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: env.UPLOAD_BIN_DIR == 'true' && steps.compile.outputs.status == 'success'
         with:
           name: OpenWrt-bin-${{ env.DEVICE_NAME }}-${{ env.DATE }}
@@ -133,7 +135,7 @@ jobs:
           echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
 
       - name: Upload firmware to Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outputs.status == 'success'
         with:
           name: OpenWrt-firmware-${{ env.DEVICE_NAME }}-${{ env.FILE_DATE }}
