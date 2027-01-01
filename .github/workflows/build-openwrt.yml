@@ -1,0 +1,161 @@
+#
+# 基于 P3TERX/Actions-OpenWrt 模板修改
+# 使用方法:
+#   1. 将本文件放到新仓库的 .github/workflows/ 目录下
+#   2. 按需修改下方 env 环境变量和 .config 文件名
+#   3. 到 Actions 页面手动 Run workflow
+#
+
+name: Build OpenWrt
+
+on:
+  workflow_dispatch:
+    inputs:
+      ssh:
+        description: "SSH 云 menuconfig (true 开启)"
+        required: false
+        default: "false"
+  # schedule:
+  #   - cron: 0 18 * * 5     # 每周五 UTC 18:00 (北京时间周六凌晨2点) 自动编译
+  # watch:
+  #   types: [started]       # 点 Star 触发, 不建议开启
+
+env:
+  REPO_URL: https://github.com/openwrt/openwrt      # OpenWrt 官方源码
+  REPO_BRANCH: openwrt-25.12                        # 25.12 稳定分支 (自动跟随 25.12.x 补丁)
+  CONFIG_FILE: .config                              # 配置文件路径
+  DIY_P1_SH: diy-part1.sh
+  DIY_P2_SH: diy-part2.sh
+  SSH_ACTIONS: false                                # 全局 SSH 开关
+  UPLOAD_BIN_DIR: false                             # 上传 bin 目录 (所有 ipk)
+  UPLOAD_FIRMWARE: true                             # 上传固件到 Artifacts
+  UPLOAD_RELEASE: true                              # 上传固件到 Releases
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@main
+
+      - name: Initialization environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo rm -rf /etc/apt/sources.list.d/* /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          sudo -E apt-get -qq update
+          sudo -E apt-get -qq install ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential bzip2 ccache cmake cpio curl device-tree-compiler fastjar flex gawk gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev libncurses5-dev libncursesw5-dev libpython3-dev libreadline-dev libssl-dev libtool lrzsz mkisofs msitools ninja-build p7zip p7zip-full pkg-config python3 python3-pip python3-ply python3-docutils python3-pyelftools qemu-utils re2c rsync srecord squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+          sudo -E timedatectl set-timezone "$TZ"
+          sudo mkdir -p /workdir
+          sudo chown $USER:$GROUPS /workdir
+          echo "COMPILE_START_TIME=$(date +%s)" >> $GITHUB_ENV
+
+      - name: Clone OpenWrt source code
+        working-directory: /workdir
+        run: |
+          df -hT $PWD
+          git clone $REPO_URL -b $REPO_BRANCH openwrt
+          ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
+
+      - name: Load custom feeds (diy-part1)
+        run: |
+          chmod +x $DIY_P1_SH
+          cd openwrt
+          $GITHUB_WORKSPACE/$DIY_P1_SH
+
+      - name: Update & install feeds
+        run: |
+          cd openwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Load custom configuration (diy-part2 + .config)
+        run: |
+          chmod +x $DIY_P2_SH
+          cd openwrt
+          $GITHUB_WORKSPACE/$DIY_P2_SH
+          [ -e files ] && mv files openwrt/files || true
+          [ -e $CONFIG_FILE ] && cp $CONFIG_FILE openwrt/.config || { echo "ERROR: $CONFIG_FILE not found"; exit 1; }
+
+      - name: Download package sources
+        id: package
+        run: |
+          cd openwrt
+          make defconfig
+          make download -j8
+          find dl -size -1024c -exec ls -l {} \;
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Compile firmware
+        id: compile
+        run: |
+          cd openwrt
+          echo -e "$(nproc) thread compile"
+          make -j$(nproc) || make -j1 V=s
+          echo "status=success" >> $GITHUB_OUTPUT
+          echo "COMPILE_END_TIME=$(date +%s)" >> $GITHUB_ENV
+
+      - name: Check space usage
+        if: always()
+        run: df -hT
+
+      - name: Upload bin directory
+        uses: actions/upload-artifact@main
+        if: env.UPLOAD_BIN_DIR == 'true' && steps.compile.outputs.status == 'success'
+        with:
+          name: OpenWrt-bin-${{ env.DEVICE_NAME }}-${{ env.DATE }}
+          path: openwrt/bin
+
+      - name: Organize files
+        id: organize
+        if: steps.compile.outputs.status == 'success'
+        run: |
+          cd openwrt/bin/targets/*/*
+          rm -rf packages
+          echo "FIRMWARE=$PWD" >> $GITHUB_ENV
+          echo "DEVICE_NAME=$(eval "$(grep '^D=' .buildinfo | base64 -d)")" >> $GITHUB_ENV
+          echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
+
+      - name: Upload firmware to Artifacts
+        uses: actions/upload-artifact@main
+        if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outputs.status == 'success'
+        with:
+          name: OpenWrt-firmware-${{ env.DEVICE_NAME }}-${{ env.FILE_DATE }}
+          path: ${{ env.FIRMWARE }}
+
+      - name: Generate release tag
+        id: tag
+        if: env.UPLOAD_RELEASE == 'true' && steps.compile.outputs.status == 'success'
+        run: |
+          echo "release_tag=Build_$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
+          echo "status=success" >> $GITHUB_OUTPUT
+
+      - name: Upload firmware to Releases
+        uses: softprops/action-gh-release@master
+        if: env.UPLOAD_RELEASE == 'true' && steps.compile.outputs.status == 'success'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.tag.outputs.release_tag }}
+          files: ${{ env.FIRMWARE }}/*
+          body: |
+            源码: ${{ env.REPO_URL }}
+            分支: ${{ env.REPO_BRANCH }}
+            编译耗时: ${{ env.COMPILE_END_TIME - env.COMPILE_START_TIME }} 秒
+
+      - name: Delete old workflow runs
+        uses: Mattraks/delete-workflow-runs@main
+        with:
+          retain_days: 1
+          keep_minimum_runs: 3
+
+      - name: Delete old Releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release list --repo ${{ github.repository }} --limit 100 | grep -oP '(?<=tag: ).*' | head -n 5 | while read tag; do
+            gh release delete "$tag" --repo ${{ github.repository }} --yes || true
+          done
