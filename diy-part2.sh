@@ -8,15 +8,27 @@
 # 修改主机名 (如不需要可保持注释,推荐用 files/etc/config/system 预置)
 # sed -i 's/OpenWrt/My-Router/g' package/base-files/files/bin/config_generate
 
+# ============ 25.12 apk 版本号格式归一化 (安全网) ============
+# 25.12 的 apk 打包器拒绝 "-YYYYMMDD" 式 PKG_VERSION (run#12 Error 99:
+# ERROR: info field 'version' has invalid value), 官方源码用 "~" 连接日期段。
+# 统一修正第三方源与独立主题仓库中的该格式, 防止同类报错:
+grep -rlE '^PKG_VERSION:=[0-9.]+-[0-9]{8}$' \
+    feeds/ken feeds/small feeds/lienol \
+    feeds/immortalwrt_luci feeds/immortalwrt_pkg \
+    package/luci-theme-aurora package/footstrap 2>/dev/null | while read -r MK; do
+    sed -E -i 's/^(PKG_VERSION:=[0-9.]+)-([0-9]{8})$/\1~\2/' "$MK"
+    echo "apk version normalized: $MK"
+done
+
 # ============ 默认语言改为简体中文 ============
 # 前提: .config 中已启用 CONFIG_LUCI_LANG_zh_Hans=y (中文语言包)
 # 方法: 编译前修改 luci-base 包的默认配置,固件开箱即为中文
 LUCI_MAIN_CONF="feeds/luci/modules/luci-base/root/etc/config/luci"
 if [ -f "$LUCI_MAIN_CONF" ]; then
     sed -i "s/option lang 'auto'/option lang 'zh_hans'/" "$LUCI_MAIN_CONF"
-    # 默认主题切换为 Design (主题由 diy-part1.sh clone 进 package/)
-    sed -i "s#option mediaurlbase '/luci-static/bootstrap'#option mediaurlbase '/luci-static/design'#" "$LUCI_MAIN_CONF"
-    echo "LuCI default language set to zh_hans, default theme set to design"
+    # 默认主题切换为 Aurora (aurora 由 diy-part1.sh clone, carbon 由 ken 插件源提供)
+    sed -i "s#option mediaurlbase '/luci-static/bootstrap'#option mediaurlbase '/luci-static/aurora'#" "$LUCI_MAIN_CONF"
+    echo "LuCI default language set to zh_hans, default theme set to aurora"
 else
     echo "WARN: luci-base config not found, language/theme not changed"
 fi
